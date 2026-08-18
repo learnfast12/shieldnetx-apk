@@ -1,4 +1,5 @@
-from androguard.core.apk import APK
+from androguard.misc import AnalyzeAPK
+from cryptography import x509
 
 DANGEROUS_COMBOS = [
     (("android.permission.READ_SMS", "android.permission.INTERNET"), "OTP/Credential theft and exfiltration", "CRITICAL"),
@@ -11,27 +12,54 @@ DANGEROUS_COMBOS = [
 
 BANKING_KEYWORDS = ["UPI", "IFSC", "AADHAAR", "OTP", "PIN", "CVV", "NETBANKING"]
 
+
+def _parse_cert_subjects(apk) -> list:
+    """Parse raw DER certificate bytes into readable subject/issuer/validity info,
+    instead of dumping raw bytes into the report."""
+    parsed = []
+    if not apk.is_signed_v2():
+        return parsed
+    for der_bytes in apk.get_certificates_der_v2():
+        try:
+            cert = x509.load_der_x509_certificate(der_bytes)
+            parsed.append({
+                "subject": cert.subject.rfc4514_string(),
+                "issuer": cert.issuer.rfc4514_string(),
+                "serial_number": str(cert.serial_number),
+                "valid_from": cert.not_valid_before_utc.isoformat(),
+                "valid_until": cert.not_valid_after_utc.isoformat(),
+            })
+        except Exception as e:
+            parsed.append({"parse_error": str(e)})
+    return parsed
+
+
 def analyze_apk(filepath: str) -> dict:
-    apk = APK(filepath)
-    permissions = set(apk.get_permissions())
+    a, d, dx = AnalyzeAPK(filepath)
+
+    permissions = set(a.get_permissions())
 
     matched_combos = []
     for combo, attack, risk in DANGEROUS_COMBOS:
         if all(p in permissions for p in combo):
             matched_combos.append({"permissions": list(combo), "attack": attack, "risk": risk})
 
-    strings_blob = " ".join(apk.get_files())
+    all_strings = []
+    for dex in d:
+        all_strings.extend(dex.get_strings())
+    strings_blob = " ".join(all_strings)
+
     banking_hits = [kw for kw in BANKING_KEYWORDS if kw.lower() in strings_blob.lower()]
 
     return {
-        "package_name": apk.get_package(),
-        "app_name": apk.get_app_name(),
-        "version": apk.get_androidversion_name(),
-        "min_sdk": apk.get_min_sdk_version(),
-        "target_sdk": apk.get_target_sdk_version(),
+        "package_name": a.get_package(),
+        "app_name": a.get_app_name(),
+        "version": a.get_androidversion_name(),
+        "min_sdk": a.get_min_sdk_version(),
+        "target_sdk": a.get_target_sdk_version(),
         "permissions": sorted(list(permissions)),
         "dangerous_combos": matched_combos,
         "banking_keyword_hits": banking_hits,
-        "is_signed": apk.is_signed(),
-        "cert_subjects": [str(c) for c in apk.get_certificates_der_v2()] if apk.is_signed_v2() else [],
+        "is_signed": a.is_signed(),
+        "cert_subjects": _parse_cert_subjects(a),
     }

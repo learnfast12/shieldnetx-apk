@@ -4,6 +4,9 @@ import shutil
 import uuid
 from datetime import datetime
 
+from dotenv import load_dotenv
+load_dotenv()
+
 from fastapi import FastAPI, UploadFile, File, HTTPException, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -11,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from static_analysis import analyze_apk
 from genai_provider import get_genai_verdict
 from scoring import compute_risk_score
+from report import generate_report
 
 app = FastAPI(title="ShieldNetX-APK Analysis API")
 
@@ -47,6 +51,10 @@ def run_pipeline(job_id: str, filepath: str):
         JOBS[job_id]["stage"] = "risk_scoring"
         risk = compute_risk_score(static_findings, genai_verdict)
         JOBS[job_id]["risk"] = risk
+
+        JOBS[job_id]["stage"] = "report_generation"
+        report = generate_report(static_findings, genai_verdict, risk, JOBS[job_id]["sha256"])
+        JOBS[job_id]["report"] = report
 
         JOBS[job_id]["stage"] = "complete"
         JOBS[job_id]["completed_at"] = datetime.utcnow().isoformat()
